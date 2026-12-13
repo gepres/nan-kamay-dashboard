@@ -4,6 +4,11 @@ interface Props {
 }
 const { title = 'Ñan Kamay — Panel' } = Astro.props;
 const now = new Date().toLocaleString('es-PE', { dateStyle: 'medium', timeStyle: 'short' });
+const path = Astro.url.pathname;
+const NAV = [
+  { href: '/', label: 'Uso' },
+  { href: '/almacenamiento', label: 'Almacenamiento' },
+];
 ---
 
 <!doctype html>
@@ -24,9 +29,14 @@ const now = new Date().toLocaleString('es-PE', { dateStyle: 'medium', timeStyle:
           <p class="sub">Analítica in-house · datos propios · sin GPS ni PII</p>
         </div>
       </div>
+      <nav class="nav" aria-label="Secciones">
+        {NAV.map((n) => (
+          <a href={n.href} class={path === n.href ? 'active' : ''} aria-current={path === n.href ? 'page' : undefined}>{n.label}</a>
+        ))}
+      </nav>
       <div class="meta">
         <span class="updated">Actualizado: {now}</span>
-        <a class="refresh" href="/" title="Recargar datos">↻ Actualizar</a>
+        <a class="refresh" href={path} title="Recargar datos">↻ Actualizar</a>
       </div>
     </header>
 
@@ -35,7 +45,7 @@ const now = new Date().toLocaleString('es-PE', { dateStyle: 'medium', timeStyle:
     </main>
 
     <footer>
-      <span>Lee <code>nk_events</code> y <code>nk_bug_reports</code> de Supabase (solo lectura).</span>
+      <span>Lee <code>nk_events</code> y <code>nk_bug_reports</code> de Supabase. Solo cambia ajustes por las funciones <code>nk_admin_*</code> (Almacenamiento).</span>
     </footer>
 
     <script>
@@ -105,6 +115,13 @@ const now = new Date().toLocaleString('es-PE', { dateStyle: 'medium', timeStyle:
       .topbar h1 { margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.2px; }
       .sub { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
       .meta { display: flex; align-items: center; gap: 14px; }
+      .nav { display: flex; gap: 6px; }
+      .nav a {
+        font-size: 13px; font-weight: 600; color: var(--text-2); text-decoration: none;
+        padding: 7px 12px; border-radius: 10px; border: 1px solid transparent;
+      }
+      .nav a:hover { border-color: var(--border); }
+      .nav a.active { color: var(--text); background: var(--card); border-color: var(--border); }
       .updated { font-size: 12px; color: var(--muted); }
       .refresh {
         font-size: 13px; font-weight: 600; color: var(--accent);

@@ -1,0 +1,182 @@
+---
+import Layout from '../layouts/Layout.astro';
+import Panel from '../components/Panel.astro';
+import {
+  formatBytes,
+  getStorageAdmin,
+  MEDIA_BUCKET,
+  setMediaMode,
+  setMediaSizeLimit,
+  SIZE_LIMIT_OPTIONS_MB,
+  usageLevel,
+} from '../lib/storage';
+
+// POST → acción → 303 a GET (patrón PRG: recargar no repite la acción).
+// El middleware ya validó credenciales y que el formulario venga de este origen.
+let actionError: string | null = null;
+if (Astro.request.method === 'POST') {
+  const form = await Astro.request.formData();
+  const action = String(form.get('action') ?? '');
+  const result =
+    action === 'mode' ? await setMediaMode(String(form.get('mode') ?? ''))
+    : action === 'limit' ? await setMediaSizeLimit(String(form.get('limitMb') ?? ''))
+    : { ok: false as const, error: 'Acción desconocida.' };
+  if (result.ok) return Astro.redirect(`/almacenamiento?ok=${action}`, 303);
+  actionError = result.error;
+  Astro.response.status = 400;
+}
+
+const ok = Astro.url.searchParams.get('ok');
+const okText = ok === 'mode' ? 'Modo de calidad guardado.' : ok === 'limit' ? 'Tope por archivo guardado.' : null;
+
+const s = await getStorageAdmin();
+const level = usageLevel(s.totalBytes, s.quotaBytes);
+const pct = s.quotaBytes > 0 ? Math.round((s.totalBytes / s.quotaBytes) * 100) : 0;
+const limitMb = s.sizeLimit != null ? Math.round(s.sizeLimit / (1024 * 1024)) : null;
+const modeDate = s.modeUpdatedAt
+  ? new Date(s.modeUpdatedAt).toLocaleString('es-PE', { dateStyle: 'medium', timeStyle: 'short' })
+  : null;
+---
+
+<Layout title="Ñan Kamay — Almacenamiento">
+  {okText && <div class="banner info" role="status"><strong>{okText}</strong></div>}
+  {actionError && <div class="banner error" role="alert"><strong>No se aplicó el cambio.</strong><p>{actionError}</p></div>}
+  {s.error && (
+    <div class="banner error" role="alert">
+      <strong>No se pudo leer el almacenamiento.</strong>
+      <p>{s.error}</p>
+    </div>
+  )}
+
+  {s.available && (
+    <div class="grid panels">
+      <Panel title="Uso de Storage" hint={`cuota ${formatBytes(s.quotaBytes)} · plan Free`} span2>
+        <div class={`usage usage-${level}`}>
+          <div class="usage-num">
+            <strong>{formatBytes(s.totalBytes)}</strong> de {formatBytes(s.quotaBytes)} <span class="pct">({pct} %)</span>
+          </div>
+          <div class="bar" role="img" aria-label={`${pct} % de la cuota usada`}>
+            <div class="bar-fill" style={`width:${Math.min(100, pct)}%`}></div>
+            <div class="bar-mark" style="left:80%" title="80 %"></div>
+          </div>
+          {level === 'warn' && <p class="note warn">Por encima del 80 %: revisa qué crece antes de llegar al límite.</p>}
+          {level === 'over' && <p class="note over">Cuota superada: Supabase avisa «exceeding usage limits» y puede restringir el proyecto.</p>}
+          <p class="note">
+            Es el uso de <strong>este proyecto</strong>. La cuota de 1 GB es de la <strong>organización</strong>:
+            si otro proyecto suyo guarda archivos, también cuentan.
+          </p>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Bucket</th><th>Tipo</th><th class="num">Archivos</th><th class="num">Tamaño</th><th class="num">Promedio</th></tr></thead>
+            <tbody>
+              {s.buckets.flatMap((b) => [
+                <tr class="bucket-row">
+                  <td><strong>{b.bucket}</strong></td><td>total</td>
+                  <td class="num">{b.files.toLocaleString('es-PE')}</td>
+                  <td class="num"><strong>{formatBytes(b.bytes)}</strong></td>
+                  <td class="num">{b.files ? formatBytes(b.bytes / b.files) : '—'}</td>
+                </tr>,
+                ...b.kinds.map((k) => (
+                  <tr>
+                    <td></td><td><span class="tag">{k.kind}</span></td>
+                    <td class="num">{k.files.toLocaleString('es-PE')}</td>
+                    <td class="num">{formatBytes(k.bytes)}</td>
+                    <td class="num">{k.files ? formatBytes(k.bytes / k.files) : '—'}</td>
+                  </tr>
+                )),
+              ])}
+            </tbody>
+          </table>
+        </div>
+      </Panel>
+
+      <Panel title="Calidad de fotos y videos" hint="modo global">
+        <form method="post" class="form">
+          <input type="hidden" name="action" value="mode" />
+          <label class="opt">
+            <input type="radio" name="mode" value="compressed" checked={s.mediaMode !== 'original'} />
+            <span><strong>Comprimida</strong> (recomendado): fotos de ~3 MP y videos en 720p. Un video de 15 s pasa de ~30 MB a 2–4 MB.</span>
+          </label>
+          <label class="opt">
+            <input type="radio" name="mode" value="original" checked={s.mediaMode === 'original'} />
+            <span><strong>Original</strong>: se sube tal cual sale de la cámara (~10 veces más). Llena la cuota rápido.</span>
+          </label>
+          <p class="note">
+            Es el modo por omisión de todos. Cada usuario puede cambiarlo en <em>Perfil → Fotos y videos</em>.
+            La app lo lee al abrir y lo aplica a lo que capture después; lo ya subido no cambia.
+            {modeDate && <> Último cambio: {modeDate}.</>}
+          </p>
+          <button type="submit">Guardar modo</button>
+        </form>
+      </Panel>
+
+      <Panel title="Tope por archivo" hint={MEDIA_BUCKET}>
+        <form method="post" class="form">
+          <input type="hidden" name="action" value="limit" />
+          <label class="field">
+            <span>Tamaño máximo de cada archivo</span>
+            <select name="limitMb">
+              <option value="" selected={limitMb == null}>Sin tope</option>
+              {SIZE_LIMIT_OPTIONS_MB.map((mb) => (
+                <option value={String(mb)} selected={limitMb === mb}>{mb} MB</option>
+              ))}
+            </select>
+          </label>
+          <p class="note">
+            Ahora: <strong>{limitMb == null ? 'sin tope' : `${limitMb} MB`}</strong>. Supabase rechaza cualquier archivo mayor.
+          </p>
+          <p class="note warn">
+            ⚠️ Con un tope bajo (10–15 MB) <strong>falla la subida</strong> de los videos de quien tenga la app
+            sin compresión (vc11 o anterior) o el modo «Original»: esa ruta queda sin sincronizar.
+            Actívalo cuando todos tengan la versión con compresión.
+          </p>
+          <button type="submit">Guardar tope</button>
+        </form>
+      </Panel>
+    </div>
+  )}
+</Layout>
+
+<style>
+  .banner { border-radius: 14px; padding: 14px 18px; margin-bottom: 18px; border: 1px solid var(--border); background: var(--card); }
+  .banner.error { border-color: #EF444466; background: #2a1414; }
+  .banner.info { border-color: var(--accent); background: var(--accent-soft); }
+  .banner p { margin: 6px 0 0; color: var(--text-2); font-size: 13px; }
+
+  .usage { margin-bottom: 18px; }
+  .usage-num { font-size: 15px; margin-bottom: 10px; color: var(--text-2); }
+  .usage-num strong { color: var(--text); font-size: 22px; }
+  .pct { color: var(--muted); }
+  .bar { position: relative; height: 12px; border-radius: 99px; background: var(--input); border: 1px solid var(--border); overflow: hidden; }
+  .bar-fill { height: 100%; background: var(--success); border-radius: 99px; }
+  .usage-warn .bar-fill { background: var(--accent); }
+  .usage-over .bar-fill { background: var(--danger); }
+  .bar-mark { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--text-2); opacity: .5; }
+
+  .note { color: var(--text-2); font-size: 12.5px; line-height: 1.6; margin: 10px 0; }
+  .note.warn { color: var(--accent); }
+  .note.over { color: var(--danger); }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .4px; }
+  td { color: var(--text-2); }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .bucket-row td { color: var(--text); border-top: 1px solid var(--border); }
+  .tag { background: var(--input); border: 1px solid var(--border); border-radius: 12px; padding: 2px 8px; font-size: 11px; }
+
+  .form { display: flex; flex-direction: column; gap: 10px; }
+  .opt { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--text-2); line-height: 1.5; cursor: pointer; }
+  .opt strong { color: var(--text); }
+  .opt input { margin-top: 3px; accent-color: var(--accent); }
+  .field { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--text-2); }
+  select { background: var(--input); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-size: 13px; }
+  button {
+    align-self: flex-start; font-size: 13px; font-weight: 700; color: var(--bg); background: var(--accent);
+    border: 0; border-radius: 10px; padding: 9px 16px; cursor: pointer;
+  }
+  button:hover { filter: brightness(1.08); }
+</style>

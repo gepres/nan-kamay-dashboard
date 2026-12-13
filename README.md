@@ -44,7 +44,10 @@ NO la conexión directa: la directa (`db.<ref>.supabase.co`) suele fallar con `E
 # El host/región (aws-0-... o aws-1-...) cópialo tal cual de tu dashboard.
 DATABASE_URL=postgresql://metabase_ro.xyemkrcqpbqpaujifjpp:TU_PASSWORD@aws-0-REGION.pooler.supabase.com:5432/postgres
 
-# Opcional: protege el panel con Basic Auth (recomendado si no es solo localhost).
+# Protección del panel (KA-28). SIN estas dos variables el panel SOLO responde a
+# localhost (fallo cerrado). Con ellas pide Basic Auth (comparación en tiempo
+# constante, bloqueo de 15 min tras 5 fallos) y, fuera de localhost, exige HTTPS
+# salvo DASH_ALLOW_HTTP=1.
 # El valor del realm es ASCII; no metas tildes/emojis en cabeceras.
 DASH_USER=admin
 DASH_PASS=una-clave-larga
@@ -108,3 +111,19 @@ texto del reporte, no la imagen (ábrela desde la consola de Supabase).
 
 Astro 5 (SSR, adaptador Node) · `postgres` (porsager) · Chart.js 4 · CSS con los tokens del app
 (verde bosque + ámbar).
+
+---
+
+## Almacenamiento (KA-44)
+
+La página **/almacenamiento** muestra el uso de Supabase Storage por bucket y tipo (aviso al
+80 % de `STORAGE_QUOTA_MB`, 1024 por omisión = plan Free) y permite cambiar dos ajustes:
+
+- **Calidad de fotos y videos** (modo global `compressed` | `original`): la app lo lee al abrir;
+  cada usuario puede sobrescribirlo en *Perfil → Fotos y videos*.
+- **Tope por archivo** del bucket `nk-waypoint-media` (sin tope, 10, 15, 25 o 50 MB).
+
+El panel **no** recibe permisos de escritura sobre tablas: usa funciones `nk_admin_*`
+`SECURITY DEFINER` que validan la entrada en el servidor, con `EXECUTE` concedido solo a
+`metabase_ro`. Requiere aplicar `supabase/schema.sql` del repo de la app (sección KA-44).
+Los formularios se aceptan solo desde el mismo origen (anti-CSRF).
